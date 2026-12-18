@@ -7,8 +7,6 @@ on:
 jobs:
   build-and-publish:
     runs-on: self-hosted
-    env:
-      DOCKER_HOST: tcp://localhost:2375
 
     steps:
       - name: Checkout repository
@@ -17,7 +15,7 @@ jobs:
       - name: Build binary
         run: |
           mkdir -p dist
-          docker run --rm -v "$PWD":/app -w /app -e CGO_ENABLED=0 -e GOOS=linux -e GOARCH=amd64 golang:1.21 go build -o dist/syspulse .
+          "/mnt/c/Program Files/Docker/Docker/resources/bin/docker.exe" run --rm -v "$PWD":/app -w /app -e CGO_ENABLED=0 -e GOOS=linux -e GOARCH=amd64 golang:1.21 go build -o dist/syspulse .
 
       - name: Package .deb
         run: |
@@ -65,7 +63,7 @@ jobs:
         env:
           NEXUS_HOST: ${{ secrets.NEXUS_HOST }}
         run: |
-          docker run --rm ubuntu:22.04 bash -c "
+          "/mnt/c/Program Files/Docker/Docker/resources/bin/docker.exe" run --rm ubuntu:22.04 bash -c "
             set -e
             echo 'deb [trusted=yes] http://${NEXUS_HOST}:8081/repository/syspulse/ stable main' > /etc/apt/sources.list.d/syspulse.list
             apt-get update
