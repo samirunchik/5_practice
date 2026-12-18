@@ -1,0 +1,78 @@
+name: Build and Publish DEB
+
+on:
+  push:
+    branches: [release]
+
+jobs:
+  build-and-publish:
+    runs-on: self-hosted
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.21'
+
+      - name: Build binary
+        run: |
+          mkdir -p dist
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o dist/syspulse .
+
+      - name: Package .deb
+        run: |
+          VERSION=$(grep -oP 'Version\s*=\s*"\K[^"]+' main.go)
+          PKG_DIR="dist/syspulse_${VERSION}_amd64"
+          mkdir -p "${PKG_DIR}/DEBIAN"
+          mkdir -p "${PKG_DIR}/usr/local/bin"
+
+          cp dist/syspulse "${PKG_DIR}/usr/local/bin/syspulse"
+          chmod 0755 "${PKG_DIR}/usr/local/bin/syspulse"
+
+          cat > "${PKG_DIR}/DEBIAN/control" <<EOF
+          Package: syspulse
+          Version: ${VERSION}
+          Section: utils
+          Priority: optional
+          Architecture: amd64
+          Maintainer: Student <student@example.com>
+          Description: System pulse monitoring utility
+          EOF
+
+          dpkg-deb --build --root-owner-group "${PKG_DIR}"
+          ls -la dist/*.deb
+
+      - name: Upload .deb to Nexus APT repository
+        env:
+          NEXUS_HOST: ${{ secrets.NEXUS_HOST }}
+          NEXUS_USER: ${{ secrets.NEXUS_USER }}
+          NEXUS_PASSWORD: ${{ secrets.NEXUS_PASSWORD }}
+        run: |
+          DEB_FILE=$(ls dist/*.deb | head -n 1)
+          echo "Uploading ${DEB_FILE}..."
+          HTTP_CODE=$(curl -s -o /dev/null -w "%{http_code}" \
+            -u "${NEXUS_USER}:${NEXUS_PASSWORD}" \
+            -H "Content-Type: multipart/form-data" \
+            --data-binary "@${DEB_FILE}" \
+            "http://${NEXUS_HOST}:8081/repository/syspulse/")
+          echo "HTTP response code: ${HTTP_CODE}"
+          if [ "${HTTP_CODE}" -ne 200 ] && [ "${HTTP_CODE}" -ne 201 ]; then
+            echo "Upload failed!"
+            exit 1
+          fi
+
+      - name: Verify installation in clean Ubuntu container
+        env:
+          NEXUS_HOST: ${{ secrets.NEXUS_HOST }}
+        run: |
+          docker run --rm ubuntu:22.04 bash -c "
+            set -e
+            echo 'deb [trusted=yes] http://${NEXUS_HOST}:8081/repository/syspulse/ stable main' > /etc/apt/sources.list.d/syspulse.list
+            apt-get update
+            apt-get install -y syspulse
+            syspulse --version
+            syspulse
+          "
