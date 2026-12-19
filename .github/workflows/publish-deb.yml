@@ -39,12 +39,13 @@ jobs:
           NEXUS_USER: ${{ secrets.NEXUS_USER }}
           NEXUS_PASSWORD: ${{ secrets.NEXUS_PASSWORD }}
         run: |
-          $debFile = (Get-ChildItem dist\*.deb | Select-Object -First 1).FullName
-          Write-Host "Uploading $debFile..."
+          $debName = (Get-ChildItem dist\*.deb | Select-Object -First 1).Name
+          $debRelPath = "dist\$debName"
+          Write-Host "Uploading $debRelPath..."
           $httpCode = curl.exe -s -o NUL -w "%{http_code}" `
             -u "${env:NEXUS_USER}:${env:NEXUS_PASSWORD}" `
             -H "Content-Type: multipart/form-data" `
-            --data-binary "@$debFile" `
+            --data-binary "@$debRelPath" `
             "http://${env:NEXUS_HOST}:8081/repository/syspulse/"
           Write-Host "HTTP response code: $httpCode"
           if ($httpCode -ne "200" -and $httpCode -ne "201") {
