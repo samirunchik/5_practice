@@ -12,47 +12,51 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Build binary and Package .deb
-        shell: powershell
-        run: |
-          New-Item -ItemType Directory -Force -Path C:\Temp\syspulse\dist | Out-Null
-          Copy-Item -Force main.go, go.mod C:\Temp\syspulse\
-          docker run --rm -v "C:/Temp/syspulse:/app" -w /app -e CGO_ENABLED=0 -e GOOS=linux -e GOARCH=amd64 golang:1.21 go build -o dist/syspulse .
-          if ($LASTEXITCODE -ne 0) { exit 1 }
-          docker run --rm -v "C:/Temp/syspulse:/app" -w /app ubuntu:22.04 bash -c '
-            set -e
-            VERSION="0.1.0"
-            PKG_DIR="dist/syspulse_${VERSION}_amd64"
-            rm -rf "${PKG_DIR}"
-            mkdir -p "${PKG_DIR}/DEBIAN"
-            mkdir -p "${PKG_DIR}/usr/local/bin"
-            cp dist/syspulse "${PKG_DIR}/usr/local/bin/syspulse"
-            chmod 0755 "${PKG_DIR}/usr/local/bin/syspulse"
-            printf "Package: syspulse\nVersion: %s\nSection: utils\nPriority: optional\nArchitecture: amd64\nMaintainer: Student <student@example.com>\nDescription: System pulse monitoring utility\n" "${VERSION}" > "${PKG_DIR}/DEBIAN/control"
-            dpkg-deb --build --root-owner-group "${PKG_DIR}"
-            ls -la dist/*.deb
-          '
-          if ($LASTEXITCODE -ne 0) { exit 1 }
-
-      - name: Upload .deb to Nexus APT repository
+      - name: Build, Package and Upload .deb to Nexus
         shell: powershell
         env:
           NEXUS_HOST: ${{ secrets.NEXUS_HOST }}
           NEXUS_USER: ${{ secrets.NEXUS_USER }}
           NEXUS_PASSWORD: ${{ secrets.NEXUS_PASSWORD }}
         run: |
-          $debFile = "C:\Temp\syspulse\dist\syspulse_0.1.0_amd64.deb"
-          Write-Host "Uploading $debFile..."
-          $httpCode = curl.exe -s -o NUL -w "%{http_code}" `
-            -u "${env:NEXUS_USER}:${env:NEXUS_PASSWORD}" `
-            -H "Content-Type: multipart/form-data" `
-            --data-binary "@$debFile" `
-            "http://${env:NEXUS_HOST}:8081/repository/syspulse/"
-          Write-Host "HTTP response code: $httpCode"
-          if ($httpCode -ne "200" -and $httpCode -ne "201") {
-            Write-Host "Upload failed!"
-            exit 1
-          }
+          docker run --rm `
+            -e NEXUS_HOST="$env:NEXUS_HOST" `
+            -e NEXUS_USER="$env:NEXUS_USER" `
+            -e NEXUS_PASSWORD="$env:NEXUS_PASSWORD" `
+            -v "${PWD}:/src" `
+            ubuntu:22.04 bash -c '
+              set -e
+              apt-get update && apt-get install -y golang-go curl
+              mkdir -p /work/dist
+              cp /src/main.go /src/go.mod /work/
+              cd /work
+              CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o dist/syspulse .
+
+              VERSION=$(grep -oP "Version\s*=\s*\"\K[^\"]+" main.go | tr -d "\r\n")
+              PKG_DIR="dist/syspulse_${VERSION}_amd64"
+              mkdir -p "${PKG_DIR}/DEBIAN"
+              mkdir -p "${PKG_DIR}/usr/local/bin"
+              cp dist/syspulse "${PKG_DIR}/usr/local/bin/syspulse"
+              chmod 0755 "${PKG_DIR}/usr/local/bin/syspulse"
+
+              printf "Package: syspulse\nVersion: %s\nSection: utils\nPriority: optional\nArchitecture: amd64\nMaintainer: Student <student@example.com>\nDescription: System pulse monitoring utility\n" "${VERSION}" > "${PKG_DIR}/DEBIAN/control"
+
+              dpkg-deb --build --root-owner-group "${PKG_DIR}"
+              DEB_FILE=$(ls dist/*.deb | head -n 1)
+              echo "Uploading ${DEB_FILE}..."
+
+              HTTP_CODE=$(curl -s -o /dev/null -w "%{http_code}" \
+                -u "${NEXUS_USER}:${NEXUS_PASSWORD}" \
+                -H "Content-Type: multipart/form-data" \
+                --data-binary "@${DEB_FILE}" \
+                "http://${NEXUS_HOST}:8081/repository/syspulse/")
+              echo "HTTP response code: ${HTTP_CODE}"
+              if [ "${HTTP_CODE}" -ne 200 ] && [ "${HTTP_CODE}" -ne 201 ]; then
+                echo "Upload failed!"
+                exit 1
+              fi
+            '
+          if ($LASTEXITCODE -ne 0) { exit 1 }
 
       - name: Verify installation in clean Ubuntu container
         shell: powershell
